@@ -1,0 +1,30 @@
+name: Release
+# Push a tag like v1.2.0 (matching the VERSION file) to publish a release.
+# The app's built-in updater downloads these assets.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tag must match VERSION
+        run: test "v$(cat VERSION)" = "$GITHUB_REF_NAME"
+      - name: Tests
+        run: python3 -W error::ResourceWarning -m unittest discover -s tests
+      - name: Build tarball and checksums
+        run: |
+          VER=$(cat VERSION)
+          NAME=macbook-control-center-$VER
+          mkdir dist
+          git archive --format=tar.gz --prefix="$NAME/" -o "dist/$NAME.tar.gz" HEAD
+          (cd dist && sha256sum "$NAME.tar.gz" > SHA256SUMS && cat SHA256SUMS)
+      - name: Release notes from CHANGELOG
+        run: bash scripts/release-notes.sh "$(cat VERSION)" > notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "MacBook Control Center for Fedora $GITHUB_REF_NAME" --notes-file notes.md

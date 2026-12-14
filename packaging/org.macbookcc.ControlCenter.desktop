@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MacBook Control Center
+Comment=Fans, temperatures, battery and brightness for your MacBook
+Exec=macbook-control-center
+Icon=org.macbookcc.ControlCenter
+Terminal=false
+Categories=System;Monitor;
+Keywords=fan;temperature;battery;mac;macbook;cooling;
+StartupNotify=true

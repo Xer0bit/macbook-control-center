@@ -1,0 +1,25 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Compile all Python
+        run: python3 -m py_compile app.py features.py updater.py helper/macbook-cc-helper
+      - name: Unit tests
+        run: python3 -W error::ResourceWarning -m unittest discover -s tests -v
+      - name: Shell scripts
+        run: shellcheck -S warning install.sh uninstall.sh helper/install.sh scripts/*.sh
+      - name: Policy and desktop entry are valid
+        run: |
+          xmllint --noout helper/org.macbookcc.helper.policy
+          sudo apt-get install -y -qq desktop-file-utils
+          desktop-file-validate packaging/org.macbookcc.ControlCenter.desktop
+      - name: VERSION is a plain x.y.z
+        run: grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' VERSION

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+dist/
+notes.md
+*.new
+*.old

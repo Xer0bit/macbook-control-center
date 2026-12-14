@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore MacBook Control Center hardware settings (Turbo Boost, charge limit)
+After=multi-user.target t2fanrd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/macbook-cc-helper restore
+
+[Install]
+WantedBy=multi-user.target

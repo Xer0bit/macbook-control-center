@@ -1,0 +1,144 @@
+#!/usr/bin/python3 -I
+"""Privileged helper for MacBook Control Center. Runs as root via pkexec.
+
+Only three narrow actions are accepted, every argument is validated, and
+nothing is ever executed from user input:
+
+  fans  LOW HIGH CURVE FULL [LOW HIGH CURVE FULL ...]   one group per fan
+  charge-limit N          (0 = no limit, or 50..100)
+  turbo on|off
+  restore                 (applies saved Turbo / charge-limit values at boot)
+  version                 (prints the helper version; needs no root)
+"""
+import glob
+import os
+import subprocess
+import sys
+
+VERSION = "2"
+T2CONF = "/etc/t2fand.conf"
+SAVED = "/etc/macbook-cc.conf"
+BATTERY = "/sys/class/power_supply/macsmc-battery/charge_control_end_threshold"
+TURBO = "/sys/devices/system/cpu/intel_pstate/no_turbo"
+CURVES = {"linear", "exponential", "logarithmic"}
+
+
+def die(msg, code=2):
+    print(f"macbook-cc-helper: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def write(path, text):
+    try:
+        with open(path, "w") as f:
+            f.write(text)
+    except OSError as e:
+        die(f"cannot write {path}: {e}", 1)
+
+
+def fan_count():
+    hw = [p for p in glob.glob("/sys/class/hwmon/hwmon*")
+          if open(os.path.join(p, "name")).read().strip() == "macsmc_hwmon"]
+    if not hw:
+        die("SMC hwmon not found", 1)
+    return len(glob.glob(os.path.join(hw[0], "fan*_input")))
+
+
+def load_saved():
+    out = {}
+    try:
+        with open(SAVED) as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k in ("turbo", "charge_limit"):
+                    out[k] = v
+    except OSError:
+        pass
+    return out
+
+
+def save(key, value):
+    data = load_saved()
+    data[key] = value
+    tmp = SAVED + ".tmp"
+    write(tmp, "".join(f"{k}={v}\n" for k, v in sorted(data.items())))
+    os.replace(tmp, SAVED)
+
+
+def cmd_fans(args):
+    n = fan_count()
+    if n == 0 or len(args) != 4 * n:
+        die(f"expected {n} fan group(s) of 4 values, got {len(args)} values")
+    sections = []
+    for i in range(n):
+        low, high, curve, full = args[4 * i: 4 * i + 4]
+        if not (low.isdigit() and high.isdigit()):
+            die("temperatures must be whole numbers")
+        low, high = int(low), int(high)
+        if not (30 <= low <= 90) or not (40 <= high <= 100) or high < low + 5:
+            die("temperature out of range (low 30-90, high 40-100, high >= low+5)")
+        if curve not in CURVES:
+            die("curve must be linear, exponential or logarithmic")
+        if full not in ("true", "false"):
+            die("full must be true or false")
+        sections.append(
+            f"[Fan{i + 1}]\nlow_temp={low}\nhigh_temp={high}\n"
+            f"speed_curve={curve}\nalways_full_speed={full}\n")
+    if os.path.exists(T2CONF) and not os.path.exists(T2CONF + ".bak"):
+        with open(T2CONF) as src, open(T2CONF + ".bak", "w") as dst:
+            dst.write(src.read())
+    tmp = T2CONF + ".tmp"
+    write(tmp, "\n".join(sections))
+    os.replace(tmp, T2CONF)
+    r = subprocess.run(["/usr/bin/systemctl", "restart", "t2fanrd"], check=False)
+    if r.returncode != 0:
+        die("t2fanrd failed to restart", 1)
+
+
+def cmd_charge(args):
+    if len(args) != 1 or not args[0].isdigit():
+        die("usage: charge-limit N")
+    n = int(args[0])
+    if n != 0 and not 50 <= n <= 100:
+        die("limit must be 0 (none) or 50-100")
+    write(BATTERY, f"{n}\n")
+    save("charge_limit", str(n))
+
+
+def cmd_turbo(args):
+    if len(args) != 1 or args[0] not in ("on", "off"):
+        die("usage: turbo on|off")
+    write(TURBO, "0\n" if args[0] == "on" else "1\n")
+    save("turbo", args[0])
+
+
+def cmd_restore(_args):
+    """Boot-time: re-apply saved values. Never fails the boot."""
+    data = load_saved()
+    for fn, key, ok in ((cmd_turbo, "turbo", lambda v: v in ("on", "off")),
+                        (cmd_charge, "charge_limit", lambda v: v.isdigit())):
+        v = data.get(key)
+        if v and ok(v):
+            try:
+                fn([v])
+            except SystemExit:
+                pass
+
+
+def main():
+    if sys.argv[1:2] == ["version"]:
+        print(VERSION)
+        return
+    if os.geteuid() != 0:
+        die("must run as root (use pkexec)", 1)
+    if len(sys.argv) < 2:
+        die("no command")
+    cmds = {"fans": cmd_fans, "charge-limit": cmd_charge, "turbo": cmd_turbo, "restore": cmd_restore}
+    fn = cmds.get(sys.argv[1])
+    if fn is None:
+        die(f"unknown command {sys.argv[1]!r}")
+    fn(sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()

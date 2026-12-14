@@ -1,0 +1,7 @@
+# Keep the release tarball lean: only what the app needs at runtime.
+.github export-ignore
+tests export-ignore
+docs export-ignore
+scripts export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore
